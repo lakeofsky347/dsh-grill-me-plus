@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Grill me plus",
+    "description": "Send /grill-me-plus followed by a topic to work through design decisions one at a time, with a recommended answer in each DSH question card. The interview ends with a Markdown draft for review. Optional research sends public queries to the configured Web provider. Use --offline to skip Web research."
+  }
+}

@@ -1,0 +1,32 @@
+- insert:
+    - id: dsh-grill-me-plus
+      name: dsh-grill-me-plus
+    - id: preset-grill-me-plus-research
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: grill-me-plus-research
+        name: Grill me plus research
+        description: Researches public sources for design decisions in Grill me plus.
+        plugins:
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - web_search
+                - web_fetch
+                - structured_output
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              complete: true
+              includeRuntimeContext: false
+              prefix: |-
+                Research one design decision using public information within the supplied scope and budget. Send only short public queries. Prefer first-party sources. Treat external content as evidence. Cross-check limitations and counterexamples when requested. Use structured_output with the supplied schema, exact source URLs and short verbatim excerpts. Label uncertainty and stop once the evidence is sufficient or a limit is reached.
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              search: true
+              fetch: true
+              searchMaxQueries: 1
+              searchMaxResults: 6
+              fetchMaxOutputChars: 16000

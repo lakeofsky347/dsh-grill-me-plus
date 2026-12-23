@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Grill me plus · 需求访谈",
+    "description": "发送 /grill-me-plus 加主题，按依赖顺序逐项讨论设计决策。DSH 原生提问卡每次显示一题和一个推荐答案，访谈最后在聊天里提交 Markdown 决策稿供确认。公开资料研究会向已配置的 Web 服务发送公开查询，可用 --offline 跳过。"
+  }
+}
