@@ -4,7 +4,9 @@
 
 ## 安装到 DSH
 
-本插件的 `engines.dsh` 为 `^0.3.0-rc.4`。在 DSH 打开 **Plugins → Add plugin**，粘贴发布包的 `.tgz` 下载链接，或选择本地项目目录。安装后，从 DSH 标准预设的聊天输入框开始访谈。[GitHub Releases](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)
+本插件不声明固定的 `engines.dsh` 版本范围。它依赖 DSH 提供并保持兼容的核心接口，包括 skill 注册、tools 注册与 guard、session projections、commands、system prompt、subagents、web search/fetch，以及原生 `ask_user_question`。只要这些接口和字段保持兼容，插件就可以跨 DSH 版本使用。安装前仍建议在目标 DSH 版本运行随包测试。
+
+在 DSH 打开 **Plugins → Add plugin**，粘贴发布包的 `.tgz` 下载链接，或选择本地项目目录。安装后，从 DSH 标准预设的聊天输入框开始访谈。[GitHub Releases](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)
 
 ## 开始访谈
 

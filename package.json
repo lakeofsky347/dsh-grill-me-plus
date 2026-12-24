@@ -1,6 +1,6 @@
 {
   "name": "dsh-grill-me-plus",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Decision-by-decision design interviews with public Web research in DeepSeek Harness.",
   "repository": {
     "type": "git",
@@ -21,9 +21,6 @@
     "icon.svg",
     "README.md"
   ],
-  "engines": {
-    "dsh": "^0.3.0-rc.4"
-  },
   "scripts": {
     "test": "node --test"
   },
