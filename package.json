@@ -2,6 +2,7 @@
   "name": "dsh-grill-me-plus",
   "version": "1.0.1",
   "description": "Decision-by-decision design interviews with public Web research in DeepSeek Harness.",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lakeofsky347/dsh-grill-me-plus.git"
