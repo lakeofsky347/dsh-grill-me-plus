@@ -9,7 +9,7 @@ const additionalSource = 'https://example.org/article'
 const question = 'Which sync guarantees does fsync provide?'
 const excerpt = 'Synchronizes the file data with the storage device.'
 
-function harness({ storage, spawn = true, onSettled } = {}) {
+function harness({ storage, spawn = true, onSettled, declaredTools } = {}) {
   const activations = []
   const warnings = []
   let guard
@@ -20,10 +20,17 @@ function harness({ storage, spawn = true, onSettled } = {}) {
       const result = Promise.withResolvers()
       const activation = {
         ...spec, result: result.promise,
-        finish: (sources, summary = 'This is a model synthesis.') => result.resolve({ stopReason: 'completed', structured: { summary, sources } }),
+        finish: (sources, summary = 'This is a model synthesis.') => result.resolve({
+          stopReason: 'completed',
+          output: [{ type: 'text', text: JSON.stringify({ summary, sources }) }],
+        }),
+        finishText: text => result.resolve({
+          stopReason: 'completed',
+          output: [{ type: 'text', text }],
+        }),
         async dispose() {
           activation.disposed = true
-          result.resolve({ stopReason: 'aborted' })
+          result.resolve({ stopReason: 'aborted', output: [] })
         },
       }
       activations.push(activation)
@@ -31,7 +38,11 @@ function harness({ storage, spawn = true, onSettled } = {}) {
     },
   }
   const services = {
-    tools: { guard: handler => { guard = handler; return () => { guard = undefined } } },
+    tools: {
+      guard: handler => { guard = handler; return () => { guard = undefined } },
+      getAll: () => (declaredTools ?? ['web_search', 'web_fetch']).map(name => ({ name })),
+    },
+    agents: declaredTools ? { get: id => ({ id }) } : undefined,
     subagents: provider, web: {}, storageDomain: storage,
   }
   const ctx = {
@@ -82,12 +93,12 @@ test('fresh caller-owned worker receives only sanitized input and verified evide
   assert.equal(worker.provider, 'spawn')
   assert.equal(worker.agentPreset, PRESET)
   assert.equal(worker.delivery, 'caller')
-  assert.deepEqual(worker.outputSchema.required, ['summary', 'sources'])
+  assert.equal(worker.outputSchema, undefined)
   const prompt = worker.prompt[0].text
   assert.match(prompt, /Node\.js fsync/)
   assert.doesNotMatch(prompt, /alice|access_token|private\.txt|Never put this/)
   assert.equal(host.call(worker, 'bash', {}), 'This research agent can use only public web research tools.')
-  assert.equal(host.call(worker, 'structured_output', {}), undefined)
+  assert.equal(host.call(worker, 'structured_output', {}), 'This research agent can use only public web research tools.')
   assert.equal(host.call(worker, 'web_search', searchArgs, searchResult), undefined)
   assert.equal(host.call(worker, 'web_fetch', { url: firstParty }, fetchResult), undefined)
   host.call(worker, 'web_search', searchArgs, { isError: false, value: { sources: [{ url: 'https://forged.org/', snippet: excerpt }] } }, { bypass: true })
@@ -136,7 +147,6 @@ test('per-activation policy caps web calls and rejects unsafe fetch inputs', asy
   assert.match(host.call(worker, 'web_search', searchArgs), /search limit/)
   for (let call = 0; call < 5; call++) assert.equal(host.call(worker, 'web_fetch', { url: firstParty }), undefined)
   assert.match(host.call(worker, 'web_fetch', { url: firstParty }), /web-call limit/)
-  assert.equal(host.call(worker, 'structured_output', {}), undefined)
 })
 
 test('wait abort does not cancel work, and invalidation isolates late results', async t => {
@@ -293,4 +303,35 @@ test('offline, unavailable spawn, and provider errors have distinct reasons', as
   const result = await online.wait(agent.id, defaultTask.interviewId, active.id)
   assert.equal(result.status, 'unavailable')
   assert.equal(result.reason, 'web-provider')
+})
+
+test('parses fenced or prose-wrapped final JSON output and handles invalid text output', async t => {
+  const host = harness({ declaredTools: ['web_search', 'web_fetch'] })
+  const research = await host.create()
+  t.after(() => research.dispose())
+
+  const fenced = await start(research, { decisionId: 'd-fenced' })
+  const w1 = host.activations[0]
+  host.call(w1, 'web_search', searchArgs, searchResult)
+  w1.finishText(`Here is the verified result:\n\`\`\`json\n${JSON.stringify({ summary: 'fsync flushes to disk.', sources: [{ url: firstParty, excerpt }] })}\n\`\`\``)
+  const r1 = await research.wait(agent.id, defaultTask.interviewId, fenced.id)
+  assert.equal(r1.status, 'completed')
+  assert.equal(r1.sourceCount, 1)
+  assert.equal(r1.summary, 'fsync flushes to disk.')
+
+  const prose = await start(research, { decisionId: 'd-prose' })
+  const w2 = host.activations[1]
+  host.call(w2, 'web_search', searchArgs, searchResult)
+  w2.finishText(`Result: {"summary":"Confirmed via docs.","sources":[{"url":"${firstParty}","excerpt":"${excerpt}"}]} (done)`)
+  const r2 = await research.wait(agent.id, defaultTask.interviewId, prose.id)
+  assert.equal(r2.status, 'completed')
+  assert.equal(r2.sourceCount, 1)
+
+  const invalid = await start(research, { decisionId: 'd-invalid' })
+  const w3 = host.activations[2]
+  host.call(w3, 'web_search', searchArgs, searchResult)
+  w3.finishText('Unable to format JSON output.')
+  const r3 = await research.wait(agent.id, defaultTask.interviewId, invalid.id)
+  assert.equal(r3.status, 'insufficient')
+  assert.equal(r3.reason, 'invalid-output')
 })

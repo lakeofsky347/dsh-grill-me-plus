@@ -4,6 +4,7 @@ export const SKILL = 'grill-me-plus'
 export const ASK_TOOL = 'ask_user_question'
 export const PLAN_TOOL = 'grill_me_plan'
 export const RESEARCH_TOOL = 'grill_me_research'
+export const RUN_CODE_TOOL = 'run_code'
 export const STATUS_COMMAND = `${SKILL}-status`
 export const STOP_COMMAND = `${SKILL}-stop`
 export const QUESTION_DENIED = 'GRILL_QUESTION_DENIED'
@@ -35,7 +36,16 @@ const decisionSchema = z.object({
   status: z.enum(['open', 'answered', 'deferred']),
   answer: z.string().optional(),
 })
-const positionSchema = z.object({ turn: z.number(), step: z.number() })
+const positionSchema = z.object({
+  turn: z.number().optional(),
+  step: z.number().optional(),
+  rootCallId: z.string().optional(),
+})
+const ptcCallSchema = z.object({
+  callId: z.string(),
+  turn: z.number().optional(),
+  step: z.number().optional(),
+})
 const cardSchema = z.object({
   question: questionSchema,
   callId: z.string().nullable(),
@@ -55,6 +65,7 @@ const runSchema = z.object({
   card: cardSchema.nullable(),
   reply: replySchema.nullable(),
   lastQuestion: positionSchema.nullable(),
+  ptcCall: ptcCallSchema.nullable(),
   planCallId: z.string().nullable(),
   summary: z.string().nullable(),
   revision: z.boolean(),
@@ -82,9 +93,13 @@ const RECOMMENDED = /\s+\(Recommended\)$/u
 const CONFIRM_LABELS = new Set(['确认决策稿', 'Confirm the decisions'])
 const CONFIRM_TEXT = /^(?:确认决策稿|确认|confirm the decisions|confirm)[\s.!。！]*$/iu
 
-function textOf(message) {
-  return (message?.content ?? []).filter(block => block.type === 'text')
+function blocksText(blocks) {
+  return (blocks ?? []).filter(block => block.type === 'text')
     .map(block => block.text).join('\n')
+}
+
+function textOf(message) {
+  return blocksText(message?.content)
 }
 
 function parseJson(text) {
@@ -320,6 +335,54 @@ function foldAnswer(run, result, seq) {
   return applyReply(run, selected, selected ? 'answered' : 'deferred')
 }
 
+function sameQuestionStep(last, turn, step, rootCallId) {
+  if (!last) return false
+  if (rootCallId !== undefined && last.rootCallId === rootCallId) return true
+  if (turn !== undefined && step !== undefined && last.turn === turn && last.step === step) return true
+  return false
+}
+
+function openQuestionCard(run, { callId, args, turn, step, rootCallId, seq }) {
+  if (['waiting', 'pending', 'review-answer', 'text-ready', 'text'].includes(run.card?.status) || run.reply) return run
+  if (sameQuestionStep(run.lastQuestion, turn, step, rootCallId)) return run
+  if (questionProblem(run, args)) return run
+  const lastQuestion = {
+    ...(turn === undefined ? {} : { turn }),
+    ...(step === undefined ? {} : { step }),
+    ...(rootCallId === undefined ? {} : { rootCallId }),
+  }
+  return {
+    ...run,
+    lastQuestion,
+    card: {
+      question: questionSchema.parse(args.questions[0]), callId, seq, status: 'waiting',
+      restorable: args.timeout === -1,
+    },
+    reply: null,
+  }
+}
+
+function foldToolOutcome(run, { callId, content, isError, error, meta }, seq) {
+  if (callId === run.planCallId) {
+    if (!error && !isError && meta?.protocol === SKILL && meta.interviewId === run.id) {
+      const updated = runSchema.safeParse(meta.state)
+      if (updated.success && updated.data.id === run.id) {
+        return { ...updated.data, planCallId: null, ptcCall: run.ptcCall }
+      }
+    }
+    return { ...run, planCallId: null }
+  }
+  if (callId && callId === run.card?.callId) {
+    if (error?.code === QUESTION_DENIED) return { ...run, card: null, reply: null }
+    if (error?.code === 'ASK_CANCELLED') return { ...run, phase: 'stopped', card: null, reply: null }
+    if (error?.code === 'NO_PROVIDER') return { ...run, card: { ...run.card, callId: null, status: 'text-ready' } }
+    if (error?.code === 'TOOL_OUTCOME_UNKNOWN' && run.card.restorable) return foldAnswer(run, { pending: true }, seq)
+    if (error || isError) return foldAnswer(run, null, seq)
+    return foldAnswer(run, parseJson(blocksText(content)), seq)
+  }
+  return run
+}
+
 function foldRun(run, event) {
   const { data, seq, type } = event
   if (type === 'user/message') {
@@ -330,8 +393,8 @@ function foldRun(run, event) {
       if (entry) {
         return {
           ...entry, id: String(seq), openedAt: event.time ?? 0, phase: 'interview', released: false,
-          stoppedBy: null, decisions: [], card: null, reply: null, lastQuestion: null, planCallId: null, summary: null,
-          revision: false, deferredReview: false,
+          stoppedBy: null, decisions: [], card: null, reply: null, lastQuestion: null, ptcCall: null,
+          planCallId: null, summary: null, revision: false, deferredReview: false,
         }
       }
       if (!run) return null
@@ -356,48 +419,76 @@ function foldRun(run, event) {
     return isInterview(run) ? { ...run, phase: 'stopped', stoppedBy: data.commandId, card: null, reply: null } : run
   }
   if (!isInterview(run)) return run
-  if (type === 'tool/call' && data.name === PLAN_TOOL) return { ...run, planCallId: data.callId }
-  if (type === 'tool/call' && data.name === ASK_TOOL) {
-    if (['waiting', 'pending', 'review-answer', 'text-ready', 'text'].includes(run.card?.status) || run.reply) return run
-    if (run.lastQuestion?.turn === data.turn && run.lastQuestion?.step === data.step) return run
-    const args = parseJson(data.arguments)
-    if (questionProblem(run, args)) return run
-    return {
-      ...run,
-      lastQuestion: { turn: data.turn, step: data.step },
-      card: {
-        question: questionSchema.parse(args.questions[0]), callId: data.callId, seq, status: 'waiting',
-        restorable: args.timeout === -1,
-      },
-      reply: null,
+  if (type === 'tool/call') {
+    if (data.name === RUN_CODE_TOOL) {
+      return {
+        ...run,
+        ptcCall: {
+          callId: data.callId,
+          ...(typeof data.turn === 'number' ? { turn: data.turn } : {}),
+          ...(typeof data.step === 'number' ? { step: data.step } : {}),
+        },
+      }
     }
+    if (data.name === PLAN_TOOL) return { ...run, planCallId: data.callId }
+    if (data.name === ASK_TOOL) {
+      return openQuestionCard(run, {
+        callId: data.callId,
+        args: parseJson(data.arguments),
+        turn: data.turn,
+        step: data.step,
+        seq,
+      })
+    }
+  }
+  if (type === 'tool/ptc-dispatch-start') {
+    if (data.name === PLAN_TOOL) return { ...run, planCallId: data.subCallId }
+    if (data.name === ASK_TOOL) {
+      const ptc = run.ptcCall?.callId === data.rootCallId ? run.ptcCall : null
+      const args = typeof data.arguments === 'string' ? parseJson(data.arguments) : data.arguments
+      return openQuestionCard(run, {
+        callId: data.subCallId,
+        args,
+        turn: ptc?.turn,
+        step: ptc?.step,
+        rootCallId: data.rootCallId,
+        seq,
+      })
+    }
+  }
+  if (type === 'tool/ptc-dispatch') {
+    return foldToolOutcome(run, {
+      callId: data.subCallId,
+      content: data.content,
+      isError: Boolean(data.isError),
+      error: data.error,
+      meta: data.meta,
+    }, seq)
   }
   if (type === 'tool/result') {
     const { message, error, meta } = data
     const callId = message?.toolCallId
-    if (callId === run.planCallId) {
-      if (!error && !message?.isError && meta?.protocol === SKILL && meta.interviewId === run.id) {
-        const updated = runSchema.safeParse(meta.state)
-        if (updated.success && updated.data.id === run.id) return { ...updated.data, planCallId: null }
-      }
-      return { ...run, planCallId: null }
-    }
-    if (callId && callId === run.card?.callId) {
-      if (error?.code === QUESTION_DENIED) return { ...run, card: null, reply: null }
-      if (error?.code === 'ASK_CANCELLED') return { ...run, phase: 'stopped', card: null, reply: null }
-      if (error?.code === 'NO_PROVIDER') return { ...run, card: { ...run.card, callId: null, status: 'text-ready' } }
-      if (error?.code === 'TOOL_OUTCOME_UNKNOWN' && run.card.restorable) return foldAnswer(run, { pending: true }, seq)
-      if (error || message?.isError) return foldAnswer(run, null, seq)
-      return foldAnswer(run, parseJson(textOf(message)), seq)
-    }
+    let next = foldToolOutcome(run, {
+      callId,
+      content: message?.content,
+      isError: Boolean(message?.isError),
+      error,
+      meta,
+    }, seq)
+    if (callId && callId === next.ptcCall?.callId) next = { ...next, ptcCall: null }
+    return next
   }
-  if (type === 'turn/end' && run.card?.status === 'waiting') return foldAnswer(run, null, seq)
+  if (type === 'turn/end') {
+    let next = run.ptcCall ? { ...run, ptcCall: null } : run
+    if (next.card?.status === 'waiting') next = foldAnswer(next, null, seq)
+    return next
+  }
   return run
 }
 
 export const interviewProjection = {
   key: 'grill-me-plus-interview',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema,
   init(header, inheritedCount) {
     return { inheritedCount, delegated: header.origin === 'subagent', run: null }

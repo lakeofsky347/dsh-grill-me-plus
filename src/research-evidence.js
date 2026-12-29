@@ -3,7 +3,6 @@ import { z } from 'zod/v4'
 
 export const SEARCH = 'web_search'
 export const FETCH = 'web_fetch'
-export const SUBMIT = 'structured_output'
 export const SEARCH_LIMIT = 3
 export const CALL_LIMIT = 8
 
@@ -147,26 +146,64 @@ export function captureEvidence(evidence, exec, result, accessedAt) {
   }
 }
 
+function parseJsonObject(text) {
+  if (typeof text !== 'string') return null
+  try {
+    const value = JSON.parse(text)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function parseSubmissionOutput(output) {
+  const text = Array.isArray(output)
+    ? output.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim()
+    : ''
+  if (!text) return null
+  const direct = parseJsonObject(text)
+  if (direct) return direct
+  const fences = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/giu)]
+  for (let index = fences.length - 1; index >= 0; index--) {
+    const parsed = parseJsonObject(fences[index][1].trim())
+    if (parsed) return parsed
+  }
+  const candidates = []
+  let depth = 0
+  let start = -1
+  let inString = false
+  let escaped = false
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') { inString = true; continue }
+    if (char === '{') {
+      if (depth === 0) start = index
+      depth++
+    } else if (char === '}' && depth > 0) {
+      depth--
+      if (depth === 0 && start !== -1) {
+        candidates.push(text.slice(start, index + 1))
+        start = -1
+      }
+    }
+  }
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const parsed = parseJsonObject(candidates[index])
+    if (parsed && Array.isArray(parsed.sources)) return parsed
+  }
+  return null
+}
+
 const candidateSchema = z.object({
   url: z.string().max(2048),
   excerpt: z.string().min(12).max(MAX_EXCERPT),
 })
-
-export const submissionSchema = {
-  type: 'object', additionalProperties: false, required: ['summary', 'sources'],
-  properties: {
-    summary: { type: 'string', description: 'A short synthesis limited to the evidence supplied below, including uncertainties. Do not put URLs here.' },
-    sources: {
-      type: 'array', items: {
-        type: 'object', additionalProperties: false, required: ['url', 'excerpt'],
-        properties: {
-          url: { type: 'string', description: 'Exact URL returned by a web tool.' },
-          excerpt: { type: 'string', description: 'Verbatim excerpt, 12–320 characters, from this fetched page, search snippet, or search summary.' },
-        },
-      },
-    },
-  },
-}
 
 export const sourceSchema = z.object({
   url: z.string().max(2048), title: z.string().max(200), excerpt: z.string().max(MAX_EXCERPT),

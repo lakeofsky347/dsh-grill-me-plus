@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { interviewGuard } from '../src/index.js'
 import {
-  ASK_TOOL, PLAN_TOOL, QUESTION_DENIED, applyPlan, interviewProjection, parseStart, readyDecisions, readOnly,
+  ASK_TOOL, PLAN_TOOL, QUESTION_DENIED, RUN_CODE_TOOL, applyPlan, interviewProjection, parseStart, readyDecisions, readOnly,
 } from '../src/interview.js'
 
 const question = (id, options = [
@@ -178,4 +178,60 @@ test('stopping the interview persists and text fallback waits for a real answer'
   log.push('command/run', { name: 'grill-me-plus-stop', source: { kind: 'user' }, commandId: 'stop' })
   assert.equal(log.run.stoppedBy, 'stop')
   assert.equal(log.run.phase, 'stopped')
+})
+
+test('PTC mode folds run_code dispatches, enforces read-only guards, and limits one question per step', () => {
+  const log = createLog()
+  log.user('/grill-me-plus Design PTC interview flow')
+  assert.equal(interviewGuard(log.run, { name: RUN_CODE_TOOL, arguments: { code: 'tools.grill_me_plan({})', description: 'read' } }, () => []), undefined)
+  assert.match(interviewGuard(log.run, { name: RUN_CODE_TOOL, arguments: { sandbox_permissions: 'danger-full-access' } }, () => []), /sandbox/u)
+  assert.match(interviewGuard(log.run, { name: 'write', arguments: {} }, () => []), /read-only/u)
+
+  log.push('tool/call', { name: RUN_CODE_TOOL, callId: 'rc-1', arguments: '{"code":"...","description":"plan and ask"}', turn: 1, step: 1 })
+  const planArgs = {
+    decisions: [
+      { id: 'scope', title: 'Scope' },
+      { id: 'limits', title: 'Limits', dependsOn: ['scope'] },
+    ],
+  }
+  const planned = applyPlan(log.run, planArgs, 2)
+  log.push('tool/ptc-dispatch-start', { rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:1', name: PLAN_TOOL, arguments: planArgs })
+  log.push('tool/ptc-dispatch', {
+    rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:1', name: PLAN_TOOL, arguments: planArgs,
+    isError: false, content: [{ type: 'text', text: '{}' }],
+    meta: { protocol: 'grill-me-plus', interviewId: log.run.id, state: planned },
+  })
+  assert.deepEqual(readyDecisions(log.run).map(decision => decision.id), ['scope'])
+  assert.equal(log.run.ptcCall?.callId, 'rc-1')
+
+  const scopeArgs = question('scope')
+  log.push('tool/ptc-dispatch-start', { rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:2', name: ASK_TOOL, arguments: scopeArgs })
+  assert.equal(interviewGuard(log.run, { name: ASK_TOOL, callId: 'rc-1:ptc:2', arguments: scopeArgs }, () => []), undefined)
+  log.push('tool/ptc-dispatch', {
+    rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:2', name: ASK_TOOL, arguments: scopeArgs,
+    isError: false, content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'scope', selected: ['Option A'] }] }) }],
+  })
+  assert.equal(log.run.decisions[0].status, 'answered')
+  assert.deepEqual(readyDecisions(log.run).map(decision => decision.id), ['limits'])
+
+  // A second question in the same run_code call must be denied.
+  const limitsArgs = question('limits')
+  log.push('tool/ptc-dispatch-start', { rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:3', name: ASK_TOOL, arguments: limitsArgs })
+  assert.equal(interviewGuard(log.run, { name: ASK_TOOL, callId: 'rc-1:ptc:3', arguments: limitsArgs }, () => []).info.code, QUESTION_DENIED)
+  log.push('tool/ptc-dispatch', {
+    rootCallId: 'rc-1', parentCallId: 'rc-1', subCallId: 'rc-1:ptc:3', name: ASK_TOOL, arguments: limitsArgs,
+    isError: true, content: [{ type: 'text', text: 'Error' }], error: { name: 'GrillMeQuestionError', code: QUESTION_DENIED },
+  })
+  log.result('rc-1', { output: [] })
+  assert.equal(log.run.ptcCall, null)
+
+  // Next step's run_code can open the next question and handle NO_PROVIDER / ASK_CANCELLED.
+  log.push('tool/call', { name: RUN_CODE_TOOL, callId: 'rc-2', arguments: '{}', turn: 1, step: 2 })
+  log.push('tool/ptc-dispatch-start', { rootCallId: 'rc-2', parentCallId: 'rc-2', subCallId: 'rc-2:ptc:1', name: ASK_TOOL, arguments: limitsArgs })
+  assert.equal(interviewGuard(log.run, { name: ASK_TOOL, callId: 'rc-2:ptc:1', arguments: limitsArgs }, () => []), undefined)
+  log.push('tool/ptc-dispatch', {
+    rootCallId: 'rc-2', parentCallId: 'rc-2', subCallId: 'rc-2:ptc:1', name: ASK_TOOL, arguments: limitsArgs,
+    isError: true, content: [{ type: 'text', text: 'No provider' }], error: { name: 'UserQuestionError', code: 'NO_PROVIDER' },
+  })
+  assert.equal(log.run.card?.status, 'text-ready')
 })

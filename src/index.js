@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   affectedDecisions, applyPlan, ASK_TOOL, interviewProjection, interviewView, isInterview,
-  PLAN_TOOL, QUESTION_DENIED, questionProblem, readOnly, RESEARCH_TOOL, SKILL, STATUS_COMMAND, STOP_COMMAND,
+  PLAN_TOOL, QUESTION_DENIED, questionProblem, readOnly, RESEARCH_TOOL, RUN_CODE_TOOL, SKILL, STATUS_COMMAND, STOP_COMMAND,
 } from './interview.js'
 import { createResearch } from './research.js'
 
@@ -11,7 +11,7 @@ export const name = SKILL
 export const inject = ['agents', 'commands', 'sessionProjections', 'skills', 'systemPrompt', 'tools']
 
 const skillPath = fileURLToPath(new URL('../skills/grill-me-plus/SKILL.md', import.meta.url))
-const safeTools = new Set([ASK_TOOL, PLAN_TOOL, RESEARCH_TOOL, 'read', 'glob', 'grep'])
+const safeTools = new Set([ASK_TOOL, PLAN_TOOL, RESEARCH_TOOL, RUN_CODE_TOOL, 'read', 'glob', 'grep'])
 const unfinishedResearch = new Set(['queued', 'running'])
 
 const string = { type: 'string' }
@@ -44,6 +44,11 @@ export function interviewGuard(run, exec, lookup, atLimit = () => false) {
   if (!readOnly(run)) return undefined
   if (!safeTools.has(exec.name)) {
     return 'Grill Me Plus is in read-only interview mode. Finish the interview and start implementation in a new user turn.'
+  }
+  if (exec.name === RUN_CODE_TOOL) {
+    return exec.arguments?.sandbox_permissions === undefined
+      ? undefined
+      : 'Grill Me Plus is in read-only interview mode. Do not request wider sandbox permissions.'
   }
   if (exec.name !== ASK_TOOL) return undefined
   const problem = questionProblem(run, exec.arguments)
@@ -177,7 +182,7 @@ function interviewContext(run) {
   return 'Grill Me Plus is active. Use grill_me_plan with no arguments for the authoritative state. '
     + 'Ask one native ask_user_question with a leading recommended answer and alternatives, and wait. '
     + 'Classify a free-text reply to the current question before advancing. Use grill_me_research for decision-changing public facts. '
-    + 'If a card is unavailable, register one textQuestion and wait for the user. Keep the interview read-only. '
+    + 'If a card is unavailable, register one textQuestion and wait for the user. Keep the interview strictly read-only, including inside run_code programs. '
     + `Interview state: ${JSON.stringify(state)}`
 }
 
@@ -244,9 +249,9 @@ export async function apply(ctx) {
   })
 
   ctx.on('session/event', (session, event) => {
-    if (!['user/message', 'tool/result', 'command/run'].includes(event.type)) return
+    if (!['user/message', 'tool/result', 'tool/ptc-dispatch', 'command/run'].includes(event.type)) return
     const tracked = activeResearch.get(session)
-    const meta = event.type === 'tool/result' && event.data.meta
+    const meta = (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') ? event.data.meta : undefined
     if (tracked === undefined && meta?.protocol !== SKILL) return
     const run = read(session)
     if (tracked !== undefined && (!isInterview(run) || run.id !== tracked)) {

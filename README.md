@@ -34,10 +34,10 @@
 1. **安装插件**：打开 DSH 的 **Plugins → Add plugin**，粘贴最新发布包链接（或选择本地克隆目录）：
 
    ```text
-   https://github.com/lakeofsky347/dsh-grill-me-plus/releases/download/v1.0.1/dsh-grill-me-plus-1.0.1.tgz
+   https://github.com/lakeofsky347/dsh-grill-me-plus/releases/download/v1.1.0/dsh-grill-me-plus-1.1.0.tgz
    ```
 
-2. **开始访谈**：在 DSH 标准预设的聊天输入框中发送命令：
+2. **开始访谈**：在 DSH 聊天输入框中发送命令（支持默认的**智能体模式**与**传统模式**）：
 
    ```text
    # 默认模式：仅在公开事实可能改变建议时，后台联网核实
@@ -136,7 +136,7 @@ flowchart LR
 
 - **研究预算：** 单场访谈最多并行 **2** 个研究任务、累计 **12** 个；单任务限时 **90 秒**，最多 **3** 次搜索与 **8** 次 Web 请求，核验后的证据按会话保留 **7 天**。
 - **隐私与来源：** 公开查证会使用 DSH 已配置的模型与 Web Search Provider；对外查询会自动过滤本地路径、邮箱与密钥等敏感字段，直接抓取限定在内置白名单的一手公开 HTTPS 文档站点，其余站点仅采纳带出处的搜索摘要。
-- **版本兼容：** 插件未锁定固定 DSH 版本，只要目标 DSH 版本保持预设、命令、工具守卫、会话投影与原生提问卡接口兼容即可使用（[查看全部发布包](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)）。
+- **版本兼容：** 插件未锁定固定 DSH 版本，兼容新版默认**智能体模式（PTC）**与**传统模式**，内置研究预设通过 `availability: hidden` 隐藏于模式选择器外；只要目标 DSH 版本保持预设、命令、工具守卫、会话投影与原生提问卡接口兼容即可使用（[查看全部发布包](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)）。
 
 <details>
 <summary>💡 提问卡占住输入框时，如何收起、恢复或中止访谈？</summary>
@@ -151,6 +151,7 @@ flowchart LR
 
 - [x] **v1.0.0** — 决策依赖图、原生单选卡访谈、隔离式公开资料查证与 Markdown 决策稿
 - [x] **v1.0.1** — 移除固定 DSH 版本约束，提升跨版本兼容性
+- [x] **v1.1.0** — 适配 DSH 新版智能体模式（PTC / `run_code`）、隐藏内部研究预设（`availability: hidden`）并迁移至子代理最终 JSON 输出核验
 - [ ] **语音输入** — 支持语音口述回答设计问题
 - [ ] **全双工语音访谈** — 更自然的实时对话式方案推演 *(欢迎 PR 与讨论)*
 

@@ -34,10 +34,10 @@ Run it in under 30 seconds — zero extra config, reusing your existing DeepSeek
 1. **Install the plugin:** Open **Plugins → Add plugin** in DSH and paste the latest release package URL (or select a local clone of this repo):
 
    ```text
-   https://github.com/lakeofsky347/dsh-grill-me-plus/releases/download/v1.0.1/dsh-grill-me-plus-1.0.1.tgz
+   https://github.com/lakeofsky347/dsh-grill-me-plus/releases/download/v1.1.0/dsh-grill-me-plus-1.1.0.tgz
    ```
 
-2. **Start an interview:** Send a command in a standard DSH chat session:
+2. **Start an interview:** Send a command in a DSH chat session (supports both the default **Agent Mode** and **Legacy Mode**):
 
    ```text
    # Default mode: runs background public research only when facts could change a recommendation
@@ -136,7 +136,7 @@ Type `/` in the DSH chat input to pick a command:
 
 - **Research budget:** Up to **2** concurrent and **12** total research tasks per interview; each task is capped at **90s**, **3** web searches, and **8** total web calls. Verified evidence is cached per session for **7 days**.
 - **Privacy & sources:** Public research uses your configured DSH model and Web Search Provider. Outbound queries automatically strip local paths, emails, and credentials; direct fetches are restricted to a built-in allowlist of established first-party HTTPS docs, while other sites contribute attributed search snippets only.
-- **Compatibility:** No hard-pinned DSH version range — works across DSH releases that preserve the standard preset, command, tool guard, session projection, and native question-card interfaces ([all releases](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)).
+- **Compatibility:** No hard-pinned DSH version range — supports both the default **Agent Mode (PTC)** and **Legacy Mode**, keeping the internal research preset hidden from the mode picker (`availability: hidden`), across DSH releases that preserve the preset, command, tool guard, session projection, and native question-card interfaces ([all releases](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)).
 
 <details>
 <summary>💡 How do I dismiss, reopen, or cancel a question card blocking the chat input?</summary>
@@ -151,6 +151,7 @@ Click the close button in the top-right corner of the card to dismiss it, then s
 
 - [x] **v1.0.0** — Decision DAG, native single-choice cards, isolated public research, and Markdown decision drafts
 - [x] **v1.0.1** — Removed fixed DSH version constraint for broader cross-version compatibility
+- [x] **v1.1.0** — Added DSH Agent Mode (PTC / `run_code`) support, hidden research preset (`availability: hidden`), and final JSON output verification for research subagents
 - [ ] **Voice input** — Answer design questions via speech
 - [ ] **Full-duplex voice interviews** — Natural real-time spoken design walkthroughs *(PRs & ideas welcome!)*
 

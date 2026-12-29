@@ -1,6 +1,7 @@
 // Run with the installed DSH Node runtime and its DSH_INSTALL_DIR.
 // This compose-and-dispose check uses memory, a scripted answerer, and no network.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,13 +10,16 @@ import * as grill from '../src/index.js'
 const dshRequire = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const load = name => import(pathToFileURL(dshRequire.resolve(`@deepseek-ai/${name}`)).href)
 const [
-  { Context }, { SystemPrompt }, { ToolsService }, nativeTools, { SessionDataService, ArraySessionData },
-  { SessionStore }, { buildSessionHeader, checkSessionLog }, { SessionProjectionRegistry }, { AgentRegistry, agentEvents },
-  { CommandRuntime }, { SkillRegistry }, { UserQuestionService }, askTool, skillTool, { createUserMessage },
+  { Context }, { SystemPrompt }, { ToolsService }, nativeTools, ptcTools, { PtcRuntime },
+  { SessionDataService, ArraySessionData }, { SessionStore }, { buildSessionHeader, checkSessionLog },
+  { SessionProjectionRegistry }, { AgentRegistry, agentEvents }, { CommandRuntime }, { SkillRegistry },
+  { UserQuestionService }, askTool, skillTool, { createUserMessage },
+  { default: Loader }, { default: AgentPresetRegistry }, { default: AgentPreset },
 ] = await Promise.all([
-  'cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-data', 'dsh-session-store',
-  'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-commands', 'dsh-skill', 'dsh-user-questions',
-  'dsh-tool-ask-user', 'dsh-tool-skill', 'dsh-llm',
+  'cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-tool-registry-ptc', 'dsh-ptc-runtime',
+  'dsh-session-data', 'dsh-session-store', 'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-commands',
+  'dsh-skill', 'dsh-user-questions', 'dsh-tool-ask-user', 'dsh-tool-skill', 'dsh-llm',
+  'cordis-plugin-loader', 'dsh-agent-preset-registry', 'dsh-agent-preset',
 ].map(load))
 
 class MemorySessionData extends SessionDataService {}
@@ -28,12 +32,44 @@ try {
   })
   installed.push(fixtureDirectory)
   await fixtureDirectory
+  let nativeToolsFiber
   for (const plugin of [SystemPrompt, ToolsService, nativeTools, MemorySessionData, SessionStore,
     SessionProjectionRegistry, AgentRegistry, CommandRuntime, SkillRegistry, UserQuestionService, askTool, skillTool, grill]) {
     const fiber = ctx.plugin(plugin)
+    if (plugin === nativeTools) nativeToolsFiber = fiber
     installed.push(fiber)
     await fiber
   }
+
+  // Verify the hidden research preset declaration matches DSH 0.4.1+ availability semantics.
+  const patchText = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patchText, /^\s*availability:\s*hidden$/mu)
+  assert.doesNotMatch(patchText, /structured_output/u)
+  const loaderFiber = ctx.plugin(Loader)
+  installed.push(loaderFiber)
+  await loaderFiber
+  const presetReg = ctx.plugin(AgentPresetRegistry, { default: 'ptc' })
+  installed.push(presetReg)
+  await presetReg
+  const visiblePreset = ctx.plugin(AgentPreset, { id: 'ptc', name: 'Agent', plugins: [] })
+  installed.push(visiblePreset)
+  await visiblePreset
+  const hiddenResearchPreset = ctx.plugin(AgentPreset, {
+    id: 'grill-me-plus-research',
+    name: 'Grill me plus research',
+    description: 'Researches public sources for design decisions in Grill me plus.',
+    availability: 'hidden',
+    plugins: [],
+  })
+  installed.push(hiddenResearchPreset)
+  await hiddenResearchPreset
+  const roster = await ctx.agentPresets.remoteExportList()
+  assert.deepEqual(roster.presets.map(row => row.id), ['ptc'])
+  assert.equal(roster.unavailable?.['grill-me-plus-research']?.id, 'grill-me-plus-research')
+  const resolvedHidden = await ctx.agentPresets.resolve('grill-me-plus-research')
+  assert.equal(resolvedHidden.id, 'grill-me-plus-research')
+  assert.equal(resolvedHidden.broken, undefined)
+
   const declaration = (await ctx.skills.list()).find(skill => skill.name === 'grill-me-plus')
   assert.deepEqual(declaration?.invocation, { userInvocable: true, modelInvocable: false })
   assert.match((await ctx.skills.get(declaration.name)).content, /exactly one single-select question/u)
@@ -118,8 +154,123 @@ try {
     await detachAgent()
     await detachSession()
   }
+
+  // Verify real PTC root tool registry (run_code + tool/ptc-dispatch-start + tool/ptc-dispatch).
+  class ScriptedPtcRuntime extends PtcRuntime {
+    language = 'typescript'
+    isolation = 'in-process'
+    resolve(request) {
+      return {
+        cwd: request.cwd ?? process.cwd(),
+        timeoutMs: 10_000,
+        program: request.program,
+        bindings: request.bindings,
+        signal: request.signal,
+      }
+    }
+    async run(spec) {
+      const tools = spec.bindings.find(ns => ns.global === 'tools').functions
+      const value = await this.handler(tools)
+      return { ok: true, value, output: [] }
+    }
+  }
+  let ptcHandler
+  const ptcRuntimeFiber = ctx.plugin(class extends ScriptedPtcRuntime {
+    handler = tools => ptcHandler(tools)
+  })
+  installed.push(ptcRuntimeFiber)
+  await ptcRuntimeFiber
+  const writeToolFiber = ctx.plugin({
+    name: 'smoke-write-tool',
+    inject: ['tools'],
+    apply(ctx) {
+      ctx.tools.register({
+        name: 'write',
+        host: 'independent',
+        description: 'Dummy mutating tool for read-only guard check.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: '{}' }] },
+        async execute() { return { ok: true } },
+      })
+    },
+  })
+  installed.push(writeToolFiber)
+  await writeToolFiber
+  await nativeToolsFiber.dispose()
+  const ptcFiber = ctx.plugin(ptcTools)
+  installed.push(ptcFiber)
+  await ptcFiber
+
+  const ptcId = 'grill-me-plus-ptc-smoke'
+  const ptcHeader = buildSessionHeader(ptcId, { cwd: process.cwd() })
+  const ptcData = new ArraySessionData(checkSessionLog(ptcId, ptcHeader, undefined, undefined, 'snapshot'), ctx.sessionData)
+  const ptcSession = ctx.sessions.prepare(ptcData, { mode: 'create' })
+  const detachPtcSession = ctx.sessions.enter(ptcSession)
+  ctx.sessions.announce(ptcSession)
+  const ptcAgent = { id: ptcId, session: ptcSession, ctx, cancel() {}, inbox: { nextTurn: [], nextStep: [] } }
+  const detachPtcAgent = ctx.agents.enter(ptcAgent)
+  try {
+    const startMsg = createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: '/grill-me-plus --offline PTC design interview' }],
+    })
+    ptcSession.append('user/message', startMsg, { surfaceOp: 'append' })
+    const question = id => ({ id, question: `Choose ${id}`, options: [
+      { label: 'Option A (Recommended)', description: 'Fits PTC.' }, { label: 'Option B' },
+    ] })
+    const removePtcAnswerer = ctx.on('user-questions/request', ({ questions }) => Promise.resolve({
+      answers: [{ id: questions[0].id, selected: ['Option A'] }],
+    }))
+    let writeDenied = false
+    let secondAskDenied = false
+    ptcHandler = async tools => {
+      try {
+        await tools.write({})
+      } catch (error) {
+        writeDenied = /read-only/u.test(error.message)
+      }
+      await tools.grill_me_plan({
+        decisions: [
+          { id: 'scope', title: 'Scope' },
+          { id: 'limits', title: 'Limits', dependsOn: ['scope'] },
+        ],
+      })
+      const first = await tools.ask_user_question({ questions: [question('scope')] })
+      try {
+        await tools.ask_user_question({ questions: [question('limits')] })
+      } catch (error) {
+        secondAskDenied = /first eligible question/u.test(error.message)
+      }
+      return { first }
+    }
+    const runCodeBatch = await ctx.tools.execute({
+      agent: ptcAgent, signal: AbortSignal.timeout(4000), log: { turn: 1, step: 1 },
+      calls: [{ type: 'tool-call', id: 'ptc-rc-1', name: 'run_code', arguments: JSON.stringify({ code: '/* scripted */', description: 'plan and ask' }) }],
+    })
+    removePtcAnswerer()
+    assert.equal(runCodeBatch.results[0].result.isError, false, JSON.stringify(runCodeBatch.results[0].result.content))
+    assert.equal(writeDenied, true, 'write tool must be denied inside run_code during interview')
+    assert.equal(secondAskDenied, true, 'second ask_user_question in the same run_code must be denied')
+
+    // Next step: read authoritative plan view via run_code and confirm scope was settled.
+    let nextView
+    ptcHandler = async tools => {
+      const res = await tools.grill_me_plan({})
+      nextView = (res?.value ?? res).view
+      return nextView
+    }
+    const verifyBatch = await ctx.tools.execute({
+      agent: ptcAgent, signal: AbortSignal.timeout(4000), log: { turn: 1, step: 2 },
+      calls: [{ type: 'tool-call', id: 'ptc-rc-2', name: 'run_code', arguments: JSON.stringify({ code: '/* read */', description: 'read plan' }) }],
+    })
+    assert.equal(verifyBatch.results[0].result.isError, false, JSON.stringify(verifyBatch.results[0].result.content))
+    assert.deepEqual(nextView.ready, ['limits'])
+    assert.equal(nextView.decisions[0].status, 'answered')
+  } finally {
+    await detachPtcAgent()
+    await detachPtcSession()
+  }
 } finally {
   for (const fiber of installed.reverse()) await fiber.dispose()
 }
 
-console.log('DSH Host passed skill discovery, native single-question wait, continuation, text fallback, and command routing.')
+console.log('DSH Host passed hidden preset, native interview, PTC run_code interview, text fallback, and command routing.')
