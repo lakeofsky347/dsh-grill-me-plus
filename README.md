@@ -1,49 +1,153 @@
-# Grill Me Plus
+<div align="center">
 
-在 DeepSeek Harness（DSH）里把一个提案聊成可以确认的决策稿。访谈先梳理决策依赖，再逐题讨论。每题给出推荐答案和取舍。需要核实外部事实时，可以查阅公开来源。
+<img src="./icon.svg" alt="" width="80" />
+<h1>Grill Me Plus</h1>
 
-## 安装到 DSH
+<p><strong>在 DeepSeek Harness 里一次讨论一个设计问题，把提案整理成一份可确认的 Markdown 决策稿。</strong></p>
 
-本插件不声明固定的 `engines.dsh` 版本范围。它依赖 DSH 提供并保持兼容的核心接口，包括 skill 注册、tools 注册与 guard、session projections、commands、system prompt、subagents、web search/fetch，以及原生 `ask_user_question`。只要这些接口和字段保持兼容，插件就可以跨 DSH 版本使用。安装前仍建议在目标 DSH 版本运行随包测试。
+<p>
+  <a href="https://github.com/lakeofsky347/dsh-grill-me-plus/releases/latest"><img src="https://img.shields.io/github/v/release/lakeofsky347/dsh-grill-me-plus?style=flat-square" alt="最新版本" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT 许可证" /></a>
+  <a href="https://github.com/lakeofsky347/dsh-grill-me-plus/stargazers"><img src="https://img.shields.io/github/stars/lakeofsky347/dsh-grill-me-plus?style=flat-square" alt="GitHub Stars" /></a>
+</p>
 
-在 DSH 打开 **Plugins → Add plugin**，粘贴发布包的 `.tgz` 下载链接，或选择本地项目目录。安装后，从 DSH 标准预设的聊天输入框开始访谈。[GitHub Releases](https://github.com/lakeofsky347/dsh-grill-me-plus/releases)
+<p>
+  <a href="#-快速开始">快速开始</a> ·
+  <a href="#-为什么用-grill-me-plus">为什么用</a> ·
+  <a href="#-功能">功能</a> ·
+  <a href="#-工作流程">工作流程</a> ·
+  <a href="#-命令与研究模式">命令与研究模式</a> ·
+  <a href="#-路线图">路线图</a>
+</p>
 
-## 开始访谈
+</div>
 
-在标准预设的输入框里输入 `/` 并选择 `grill-me-plus`，或直接发送 `/grill-me-plus [--deep|--offline] 主题`。
+> **访谈示例**　给书签 API 加上限流
+>
+> **Grill Me Plus**　同一用户在手机和电脑上访问时，两个设备要共用额度吗？
+>
+> **你**　共用，但先只限制写入。每分钟的上限等压测后再定。
+>
+> **决策稿摘录**　写入请求按用户 ID 跨设备计数。读取请求不受影响。每分钟写入上限待压测后确定。
 
-```text
-/grill-me-plus 给书签 API 加上按用户计数的请求限流
-/grill-me-plus --deep 评估将定时任务迁移到队列的方案
-/grill-me-plus --offline 梳理现有导出流程的回滚方案
+---
+
+## ⚡ 快速开始
+
+1. 打开 DeepSeek Harness（DSH）的 **Plugins → Add plugin**，粘贴下方安装包地址。也可以选择克隆到本地的项目目录。
+
+   ```text
+   https://github.com/lakeofsky347/dsh-grill-me-plus/releases/download/v1.0.1/dsh-grill-me-plus-1.0.1.tgz
+   ```
+
+2. 在 DSH 标准预设的聊天输入框中发送一条命令。
+
+   ```text
+   /grill-me-plus 给书签 API 加上限流
+   ```
+
+3. 在提问卡里选择答案、补充自己的想法，或跳过暂时拿不准的问题。访谈结束时，在聊天里审阅决策稿，选择 **确认决策稿** 或 **需要修改**。
+
+确认后，决策稿留在聊天中。要开始实施，请在下一条消息中另行提出。跳过审阅会保留未确认的草稿。
+
+[查看最新发布包](https://github.com/lakeofsky347/dsh-grill-me-plus/releases/latest) · 插件没有锁定 DSH 版本，实际兼容性取决于目标版本提供的预设、命令、工具和会话接口。
+
+---
+
+## 🎯 为什么用 Grill Me Plus？
+
+“每分钟允许多少次请求？”听起来很具体，但同一个数字用在每位用户、每台设备或整个团队上，影响完全不同。Grill Me Plus 会先问清额度归谁，再讨论上限。中途改主意时，它会重新检查受影响的答案。
+
+| 访谈中的变化 | 接下来会发生什么 |
+| :--- | :--- |
+| 从按用户限流改为按团队限流 | 重新讨论团队共享额度和上限，保留与计数方式无关的决定。 |
+| 还没有压测结果 | 把上限列为待定项，继续讨论超限时客户端如何处理。 |
+| 想确认客户端是否支持某种重试策略 | 按需查阅公开文档，在决策稿中标明出处和仍需核实的部分。 |
+
+---
+
+## ✨ 功能
+
+- **一次一题** — 提问卡把推荐答案放在首位，并说明理由和其他选项的取舍。提交后才记录选择。卡片不可用时，访谈会在聊天里继续。
+- **随时修订** — 修改前置决策后，插件会重新讨论受影响的问题，并重新核实相关资料。跳过的问题保留为待定项。
+- **边查边聊** — 研究员在后台核实公开资料时，你可以继续讨论其他独立问题。研究结果会区分网页原文、搜索摘要和研究员的判断。
+- **只读访谈** — 插件可以查阅当前项目，访谈期间不会修改项目文件。决策稿汇总目标、已定事项、约束、待定项和相关来源。
+
+---
+
+## 🏗 工作流程
+
+```mermaid
+flowchart LR
+    A[提出主题] --> B[查阅项目并梳理决策依赖]
+    B --> C[逐题讨论]
+    B -->|需要外部证据| D[核实公开资料]
+    D --> C
+    C --> E[审阅决策稿]
+    E -->|需要修改| C
+    E -->|确认| F[结束访谈]
 ```
 
-省略主题时，访谈先问你想讨论什么。可以用斜杠命令查询进度或结束访谈。
+设计参考了 [Google Antigravity 的单题访谈](https://antigravity.google/docs/commands/grill-me.md) 和 [Matt Pocock 按依赖顺序追问的访谈方法](https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md)。
+
+---
+
+## ⚙ 命令与研究模式
+
+在聊天输入框输入 `/` 可选择命令。省略主题时，插件会先问你想讨论什么。
 
 | 命令 | 用途 |
-| --- | --- |
-| `/grill-me-plus-status` | 查看当前访谈进度 |
-| `/grill-me-plus-stop` | 结束当前访谈 |
+| :--- | :--- |
+| `/grill-me-plus 主题` | 开始访谈。默认仅在公开事实可能改变建议时开展研究。 |
+| `/grill-me-plus --deep 主题` | 深入查找反例、适用限制和失败场景。 |
+| `/grill-me-plus --offline 主题` | 跳过 Web 研究，仍可查阅本地项目资料。 |
+| `/grill-me-plus-status` | 查看已回答的决策数、当前问题和研究进度。 |
+| `/grill-me-plus-stop` | 结束当前访谈。 |
 
-DSH 原生提问卡每次显示一题。首项是预选的推荐答案，提交后才算作你的选择。你也可以选择其他选项、填写自定义答案或跳过。跳过的决策保留为待定项。卡片不可用时，访谈会在聊天中提出同一道题。修改已经回答的决策时，依赖它的选择会重新进入访谈。
+**研究范围与用量**
 
-展开的卡片占用输入框。点击右上角关闭后，可以从聊天记录中的提问工具行重新打开带标识的卡片。要结束整场访谈，收起卡片后发送 `/grill-me-plus-stop`。部分旧版预设的卡片没有重开入口，关闭会直接中止访谈。
+公开研究会发起额外的模型请求，并使用 DSH 配置的 Web Search Provider。对外查询只应包含公开信息。`--offline` 只关闭 Web 研究，访谈仍使用 DSH 配置的模型。
 
-访谈收尾时，聊天中会显示 Markdown 决策稿，请你确认或修订。稿件包含目标、已确认决策、约束、待定项和相关来源。跳过审阅会保留未确认的决策稿。实施请另行发起。
+每场访谈最多同时运行 2 个研究任务，累计最多 12 个。单个任务限时 90 秒，最多发出 8 次 Web 请求，其中搜索最多 3 次。研究证据按会话保留 7 天。
 
-## 公开资料研究
+<details>
+<summary>提问卡占用输入框时，如何收起或结束访谈？</summary>
 
-- 默认模式会按需要核实可能影响决策的公开事实。
-- `--deep` 会进一步寻找反例、适用限制和失败场景。
-- `--offline` 跳过 Web 研究，仍可读取当前项目的本地资料。
+点击卡片右上角的关闭按钮，再发送 `/grill-me-plus-stop` 即可结束访谈。若想继续，可从聊天记录中带有重开标识的提问工具行恢复卡片。部分旧版预设没有重开入口，关闭卡片会直接中止访谈。
 
-主访谈沿用 DSH 标准预设。只读研究员通过独立预设发起额外的模型请求，并复用 DSH 配置的 Web Search Provider。对外查询只应包含公开信息。研究员可抓取一组公开的一手 HTTPS 来源，其他站点可使用检索返回的来源摘录。知识库记录链接、出处、核验过的摘录和查阅时间，并区分页面正文、检索摘要和研究员综合判断。
+</details>
 
-每次访谈最多并行 2 个研究任务、累计 12 个任务。每个任务最多搜索 3 次、共 8 次 Web 请求、运行 90 秒。研究证据按会话保存 7 天。研究回报进入当前访谈的证据库，已打开的题继续等你回答。
+---
 
-语音输入和全双工语音访谈留待后续版本。
+## 🗺 路线图
 
-## 设计参考
+- [x] v1.0.0 · 逐题访谈、公开资料研究和 Markdown 决策稿
+- [x] v1.0.1 · 移除固定的 DSH 版本约束
+- [ ] 语音输入
+- [ ] 全双工语音访谈
 
-- 一次一题与首项推荐的交互。[Google Antigravity 的 `/grill-me` 文档](https://antigravity.google/docs/commands/grill-me.md)
-- 先解决前置决策，再进入它影响的分支。[Matt Pocock 的访谈技能原文](https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md)
+---
+
+## 🤝 参与贡献
+
+欢迎[反馈问题](https://github.com/lakeofsky347/dsh-grill-me-plus/issues)或提交 Pull Request。
+
+1. Fork 仓库，从 `main` 创建分支。
+2. 为行为变更补充测试，在项目根目录运行以下命令。
+
+   ```bash
+   npm ci
+   npm test
+   ```
+
+3. 在 Pull Request 中说明改动前后的行为。涉及访谈流程时，请附上能复现问题的命令和脱敏后的对话片段。
+
+---
+
+## 📄 许可证
+
+[MIT](./LICENSE) © 2026 [SkyLake (lakeofsky347)](https://github.com/lakeofsky347)
+
+---
+
+<p align="center">如果 Grill Me Plus 帮你理清了一个方案，欢迎在 <a href="https://github.com/lakeofsky347/dsh-grill-me-plus">GitHub</a> 上点个 ⭐。</p>
